@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>余白ランキング3問診断🔬 — 余白ラボ</title>
+<style>
+body{font-family:sans-serif;max-width:640px;margin:0 auto;padding:20px;line-height:1.7;color:#222}
+h1{font-size:1.5em}h2{font-size:1.15em;margin-top:1.6em}
+button{display:block;width:100%;text-align:left;margin:8px 0;padding:12px 14px;font-size:1em;border:1px solid #ccc;border-radius:10px;background:#fff;cursor:pointer}
+button:hover{background:#f2f7f2;border-color:#7a9a7a}
+.primary{background:#2e6b34;color:#fff;border-color:#2e6b34;text-align:center}
+.primary:hover{background:#245428}
+.note{font-size:.82em;color:#666}
+.badge{display:inline-block;background:#c0392b;color:#fff;border-radius:6px;padding:2px 8px;font-size:.85em;margin:2px 4px 2px 0}
+.price{border:2px solid #2e6b34;border-radius:10px;padding:12px;margin:12px 0;background:#f6faf6}
+.cols{display:flex;gap:12px;flex-wrap:wrap}.cols>div{flex:1;min-width:220px}
+.cta{display:block;text-align:center;background:#2e6b34;color:#fff;border-radius:10px;padding:14px;text-decoration:none;font-weight:bold;margin:16px 0}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script id="lp-logic">
+"use strict";
+/* 余白ランキング3問診断LP — 分岐ロジック（LPドラフトv3 §8 R1〜R4）。
+   表示時にJST現在日時で判定し、ビルド時の固定値にしない。
+   now は Date。?now=ISO で表示日時を上書きできる（期限前後の確認用）。 */
+function parseJST(s){ return new Date(s.replace(" ", "T") + ":00+09:00"); }
+function jstNow(){
+  var d = new Date();
+  return new Date(d.getTime() + (9 * 60 + d.getTimezoneOffset()) * 60000);
+}
+function getNow(){
+  var p = new URLSearchParams(location.search).get("now");
+  if (p) {
+    // URLSearchParamsは "+" を空白にデコードするため、+09:00 が " 09:00" になる。元に戻す。
+    var fixed = p.replace(/ (\d{2}:\d{2})$/, "+$1");
+    var d = new Date(fixed);
+    if (!isNaN(d)) return d;
+  }
+  return jstNow();
+}
+function itemById(data, id){ return data.items.find(function(x){ return x.id === id; }); }
+function resolveBranch(data, q1, q2, q3, now){
+  var rule = data.branches.find(function(r){
+    return r.q1 === q1 && r.q2 === q2 && r.q3.indexOf(q3) >= 0;
+  });
+  if (!rule) return { error: "no-rule" };
+  if (rule.hidden_from && now >= parseJST(rule.hidden_from)) return { hidden: true };
+  for (var i = 0; i < rule.outcomes.length; i++){
+    var o = rule.outcomes[i];
+    if (o.until && now <= parseJST(o.until)) return { main: o.main, next: o.next || null };
+    if (o.from && now >= parseJST(o.from)) return { main: o.main, next: o.next || null };
+    if (!o.until && !o.from) return { main: o.main, next: o.next || null };
+  }
+  return { error: "no-period" };
+}
+function getQ2Options(data, q1, now){
+  return data.questions.q2[q1].options
+    .filter(function(o){ return !(o.hidden_from && now >= parseJST(o.hidden_from)); })
+    .map(function(o){
+      var text = o.text;
+      if (o.switch_from && o.text_after && now >= parseJST(o.switch_from)) text = o.text_after;
+      return { key: o.key, text: text };
+    });
+}
+function remainingDays(deadlineAt, now){
+  // 日付差（JSTの日付同士）で計算する。固定文字にしない（v3 §6-2）。
+  function day(d){ return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
+  var dl = parseJST(deadlineAt);
+  return Math.round((day(dl) - day(now)) / 86400000);
+}
+function getPriceBox(data, item, now){
+  if (!item.representative_price) return null; // 価格のない記事（YH-001）は価格ボックスを出さない
+  var price = item.representative_price;
+  var switched = false;
+  // R1-2: badge_expires_at経過後は価格テキストも自動切替
+  if (item.price_switch_after_badge && item.badge_expires_at && now > parseJST(item.badge_expires_at)){
+    price = item.price_switch_after_badge; switched = true;
+  }
+  var badges = (item.deadlines || []).filter(function(d){ return now <= parseJST(d.at); })
+    .map(function(d){
+      var days = remainingDays(d.at, now);
+      var left = days > 0 ? "（あと" + days + "日）" : days === 0 ? "（本日まで）" : "";
+      return { label: d.label, text: d.text, days: days, display: d.text + left };
+    });
+  return { price: price, switched: switched, badges: badges };
+}
+function splitPoints(s){ return (s || "").split("／").map(function(x){ return x.trim(); }).filter(Boolean); }
+</script>
+<script>
+"use strict";
+var DATA = {"version": "v3-2026-12-05", "source": "LPドラフトv3（ranking_diagnosis_lp_draft_2026-12-05_v3.md）§4・§5・§6・§7・§8。検証済みシード yohaku_ranking_items_verified_2026-12-05.json の写し（v2提案JSON）に期限フィールド＋v3反映を加えた実装版。検証済みJSONそのものは書き換えていない。", "approved": "2026-12-05 13:09 JST ユーザー承認（v3をLPとして承認。DB反映・公開・プロフィール接続は別承認）", "timezone": "Asia/Tokyo", "hero": {"title": "余白ランキング3問診断🔬", "sub": "いま一番、時間や気力を削られていることは何ですか？ 3つの質問に答えるだけで、検証済みのnote記事の中から、あなたに最短の1記事をお渡しします🌿", "researcher": "こんにちは、余白ラボの研究員です🔬 診断は3問・約1分。答えはこのページの中でだけ使います。まずは、あなたの「いま」を教えてくださいね。", "start_button": "診断をはじめる👉", "note": "診断結果は検証済みnote記事へのご案内です。LP内に広告リンクはありません。※価格・条件は記事確認時点の情報です。最新情報は各公式サイトでご確認ください。季節の企画は表示期間が決まっており、期間が過ぎると自動で別の記事に切り替わります。"}, "questions": {"q1": {"text": "いま一番「時間や気力を削られていること」はどれですか？⏳", "options": [{"key": "1", "text": "🧹 年末の大掃除・衣替え・家のこと"}, {"key": "2", "text": "💻 仕事の議事録・資料・AI活用のムダ"}, {"key": "3", "text": "📚 読書や学び・スキマ時間の使い方"}, {"key": "4", "text": "🎁 年末の食事・睡眠・家族へのギフト選び"}]}, "q2": {"1": {"text": "一番ラクにしたい場所は？", "options": [{"key": "A", "text": "キッチン・水回り・エアコンなど「掃除そのもの」"}, {"key": "B", "text": "冬物コート・布団の洗濯や「収納の圧迫」"}, {"key": "C", "text": "毎日の床掃除と水拭きを「道具で1回にまとめたい」"}]}, "2": {"text": "一番しんどい作業は？", "options": [{"key": "A", "text": "会議の録音を聞き直す・議事録をまとめる作業"}, {"key": "B", "text": "スライド・資料作成やAIツール選び（無料枠の壁）"}, {"key": "C", "text": "AI環境づくり・自動化コストの見直し"}]}, "3": {"text": "1日の中で空いているのは？", "options": [{"key": "A", "text": "手や目はふさがっているが「耳」は空いている（家事・移動中）"}, {"key": "B", "text": "座って「目」で読む時間が少しある"}, {"key": "C", "text": "子どものおもちゃ選び・知育のマンネリをなくしたい"}]}, "4": {"text": "いま一番気になっているのは？", "options": [{"key": "A", "text": "年末年始の「おせち準備」の手間を減らしたい", "text_after": "毎日の献立づくり・食事準備の手間を減らしたい", "switch_from": "2026-12-29 00:00"}, {"key": "B", "text": "朝の腰の重さ・睡眠の質を見直したい"}, {"key": "C", "text": "年末の「ふるさと納税」や「クリスマスギフト」で迷っている", "hidden_from": "2027-01-01 00:00"}]}}, "q3": {"text": "手間とお金のバランス、今の気分に近いのは？💡", "options": [{"key": "1", "text": "🆓 まずは「無料枠・お試し・低コスト」から小さく試したい"}, {"key": "2", "text": "⚖️ 「結局いくらか・解約や追加料金の境界線」を比べて納得して選びたい"}, {"key": "3", "text": "🚀 多少お金をかけてでも「プロや仕組みに任せて時間を買いたい」"}]}, "reason_q3": {"1": "無料枠・お試しから小さく試せるかどうかを、記事の中で先に確かめられます。", "2": "「結局いくらか」と、解約や追加料金の境界線を比べたうえで選べます。", "3": "プロや仕組みに任せて、時間を買う方向で選べます。"}}, "branches": [{"q1": "1", "q2": "A", "q3": ["3"], "outcomes": [{"main": "Housecleaning", "next": "REV-002"}]}, {"q1": "1", "q2": "A", "q3": ["1", "2"], "outcomes": [{"main": "REV-002", "next": "Housecleaning"}]}, {"q1": "1", "q2": "B", "q3": ["1", "2", "3"], "outcomes": [{"main": "Delivery-Cleaning", "next": "Housecleaning"}]}, {"q1": "1", "q2": "C", "q3": ["1", "2", "3"], "outcomes": [{"main": "Okenwater", "next": "Housecleaning"}]}, {"q1": "2", "q2": "A", "q3": ["1"], "outcomes": [{"main": "Notta-R1", "next": "YL-002"}]}, {"q1": "2", "q2": "A", "q3": ["2", "3"], "outcomes": [{"main": "YL-002", "next": "Notta-R1"}]}, {"q1": "2", "q2": "B", "q3": ["1", "2", "3"], "outcomes": [{"main": "YL-002", "next": "Notta-R1"}]}, {"q1": "2", "q2": "C", "q3": ["1", "2", "3"], "outcomes": [{"main": "Colab-Antigravity", "next": "YL-002"}]}, {"q1": "3", "q2": "A", "q3": ["1", "2", "3"], "outcomes": [{"main": "YL-009", "next": "KindlePlus-Audible"}]}, {"q1": "3", "q2": "B", "q3": ["1", "2", "3"], "outcomes": [{"main": "KindlePlus-Audible", "next": "YL-009"}]}, {"q1": "3", "q2": "C", "q3": ["1", "2", "3"], "outcomes": [{"until": "2026-12-25 23:59", "main": "ChaChaCha", "next": "Christmas-Gift"}, {"from": "2026-12-25 23:59", "main": "ChaChaCha", "next": null}]}, {"q1": "4", "q2": "A", "q3": ["1", "2", "3"], "outcomes": [{"until": "2026-12-28 23:59", "main": "Osechi-Takumi", "next": "YH-001"}, {"from": "2026-12-28 23:59", "main": "YH-001", "next": null}]}, {"q1": "4", "q2": "B", "q3": ["1", "2", "3"], "outcomes": [{"main": "Motton", "next": null}]}, {"q1": "4", "q2": "C", "q3": ["1", "2"], "hidden_from": "2027-01-01 00:00", "outcomes": [{"until": "2026-12-25 23:59", "main": "YL-014", "next": "Christmas-Gift"}, {"until": "2026-12-31 23:59", "main": "YL-014", "next": "ChaChaCha"}]}, {"q1": "4", "q2": "C", "q3": ["3"], "hidden_from": "2027-01-01 00:00", "outcomes": [{"until": "2026-12-25 23:59", "main": "Christmas-Gift", "next": "YL-014"}, {"until": "2026-12-31 23:59", "main": "ChaChaCha", "next": "YL-014"}]}], "items": [{"affiliate_available": false, "affiliate_program": null, "boundary": "AIに条件（人数・時間・在庫）を『伝える』手間が、『決める』手間の削減を上回るかどうか", "fits": "毎日の献立を決めるのが面倒な人／AIに任せる前に、手間が増える側と減る側の差し引きを知りたい人", "id": "YH-001", "note_url": "https://note.com/promptcraftmas/n/n7ced0a9edca7", "representative_price": null, "service_name": null, "service_note": "特定の商品・サービスではなく、AIへの献立相談を題材にした実験記録の記事。そのためservice_nameはnullのままが正しい", "title": "献立はすぐ決まった。でも、その前に『伝える』仕事が生まれていた｜余白実験 #001", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=4 Q2=A next (from 2026-12-29 main)", "code": "YH-001"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "自分でやる水回り・エアコンと、プロに任せるものの分け方", "fits": "大掃除をプロに任せて休日に余白を作りたい人", "id": "REV-002", "note_url": "https://note.com/promptcraftmas/n/n534b0520b849", "representative_price": "エアコン標準 11,800円〜（2026-11-27価格改定後、A8メール確認）", "service_name": "ユアマイスター", "title": "大掃除、全部自分でやらなくていい。プロに任せて、休日に『余白』をつくる方法", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=1 Q2=A main(Q3 1-2)/next(Q3 3)", "code": "REV-002"}, {"affiliate_available": false, "affiliate_program": "Impact審査待ち（Notta、2026-11-25申請）", "boundary": "無料プランで十分な人／有料にする価値がある人", "fits": "議事録・資料作成の時間を減らしたい人", "id": "YL-002", "note_url": "https://note.com/promptcraftmas/n/ne7812d462e47", "representative_price": "Notta無料枠：文字起こし月120分・1回3分まで", "service_name": "Nottaほか議事録AI・資料AI 6サービス", "title": "議事録AIと資料AIを6つ比べて見えた「無料プランで十分な人／有料にする価値がある人」の境界線", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=2 Q2=A/B main, Q2=C next", "code": "YL-002"}, {"affiliate_available": false, "affiliate_program": "Impact審査待ち（Notta）", "boundary": "1回の録音が3分に収まるかどうか", "fits": "短い録音が中心で無料枠を確かめたい人", "id": "Notta-R1", "note_url": "https://note.com/promptcraftmas/n/n767c8310c4e4", "representative_price": "無料0円／プレミアム月1,185円（年額換算）", "service_name": "Notta", "title": "議事録の『聞き直して書き直す』を手放す前に、Nottaの無料枠の境界線を知っておく", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=2 Q2=A main(Q3 1)/next(Q3 2-3), Q2=B next; note-only (Impact pending)", "code": "Notta-R1"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "硬さは体重の目安で選ぶ／90日返金保証は全額ではない", "fits": "朝の腰の重さが気になる人", "id": "Motton", "note_url": "https://note.com/promptcraftmas/n/n9670012fb433", "representative_price": "シングル 44,800円／セミダブル 56,800円／ダブル 68,800円（税込）", "service_name": "モットン", "title": "朝の腰の重さが気になるなら。マットレスを替える前に、硬さと返品条件の境界線を知っておく", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=4 Q2=B main", "code": "YL-006"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "解約手数料16,500円は、規定利用期間と購入回数の両方を満たす前はかかる／月3,950円〜の水代で、買う・汲む・沸かす手間を手放せるかどうか", "fits": "水を買う・汲む・沸かす毎日の小さな手間を減らしたい人", "id": "Okenwater", "note_url": "https://note.com/promptcraftmas/n/n5d0994554035", "representative_price": "天然水・おトクプラン（3年契約）1セット（12L×2本）3,950円／月〜、RO水・おトクプラン 2,696円〜（税込、2026-12-01公式確認）", "service_name": "オーケンウォーター", "title": "水を買う・汲む・沸かす時間を手放す前に。ウォーターサーバーの料金と解約金の境界線を知っておく", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=1 Q2=C next (until 2026-12-11 01:59), main after", "code": "YL-004"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "買うか借りるかの分け方", "fits": "知育玩具を試してから選びたい人", "id": "ChaChaCha", "note_url": "https://note.com/promptcraftmas/n/n83240b364cec", "representative_price": "初月1円・最低利用期間90日／180日", "service_name": "Cha Cha Cha", "title": "Cha Cha Cha（知育玩具レンタル）", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=3 Q2=C main; fallback target of YL-013", "code": "YL-005"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "早割は12月10日まで", "fits": "おせち作りの時間を手放したい人", "id": "Osechi-Takumi", "note_url": "https://note.com/promptcraftmas/n/nd2af13525d47", "representative_price": "匠 15,200円／海宝箱 21,300円／極 27,800円（税込・早割価格、12/10まで）", "service_name": "匠本舗", "title": "匠本舗おせち", "expires_at": "2026-12-28 23:59", "badge_expires_at": "2026-12-10 23:59", "fallback_id": null, "placement": "Q1=4 Q2=A main (until 2026-12-28); R3 promote-next after; price text switches after badge_expires_at (R1-2)", "code": "YL-003", "deadlines": [{"label": "早割", "at": "2026-12-10 23:59", "text": "早割は12/10（木）23:59まで"}], "price_switch_after_badge": "通常価格・在庫は公式サイトで確認（早割終了）"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "住みながら家じゅう／引越し前後の空室／エアコンだけ、で選ぶ", "fits": "大掃除の場面に合う頼み先を選びたい人", "id": "Housecleaning", "note_url": "https://note.com/promptcraftmas/n/naf166e26b95c", "representative_price": "オン 水回り5点パック 60,500円／ミガクる 空室1R・1K 29,700円〜／清風 エアコン壁掛け 13,200円〜", "service_name": "オン／ミガクる／清風", "title": "ハウスクリーニング使い分け（オン／ミガクる／清風）", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=1 Q2=A/B next, Q2=C next after 2026-12-11", "code": "YL-007"}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "出すモノで頼み先が分かれる", "fits": "冬物・布団の宅配クリーニングを選びたい人", "id": "Delivery-Cleaning", "note_url": "https://note.com/promptcraftmas/n/n8acb43178964", "representative_price": "モクリン 3点10,780円〜／プラスキューブ セレクト5着12,100円〜／しももと 布団1枚12,100円〜／ポニー ライト10点 割引後12,760円", "service_name": "モクリン／プラスキューブ／しももと／ポニー", "title": "宅配クリーニング使い分け（モクリン／プラスキューブ／しももと／ポニー）", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=1 Q2=B main", "code": "YL-008"}, {"affiliate_available": true, "affiliate_program": "Amazonアソシエイト", "boundary": "体験期間内に退会すれば月額はかからない／聴き放題タイトルは退会後に聴けなくなる", "fits": "手も目も塞がっている時間に耳で本を聴きたい人", "id": "YL-009", "note_url": "https://note.com/promptcraftmas/n/na15dad7fd3f4", "representative_price": "プレミアム月額1,500円／30日間無料体験／3か月月額99円＋500円分ギフト（12/23まで・対象者限定）", "service_name": "Audible", "title": "家事・育児・通勤の「手は塞がっている時間」を、読書に変える耳の余白術｜Audible", "expires_at": null, "badge_expires_at": "2026-12-23 23:59", "fallback_id": null, "placement": "Q1=3 Q2=A main, Q2=B next", "code": "YL-009", "deadlines": [{"label": "3か月99円キャンペーン", "at": "2026-12-23 23:59", "text": "3か月月額99円＋500円分ギフトは12/23（水）まで・対象者限定"}]}, {"affiliate_available": true, "affiliate_program": "楽天アフィリエイト（直接）", "boundary": "エントリー必須／買いまわり上限7,000pt／セール価格は12/4 20:00に公開", "fits": "大掃除家電をセールで買い替えたい人", "id": "YL-010", "note_url": "https://note.com/promptcraftmas/n/n6502e1f33e19", "representative_price": "通常89,800円→セール価格34,800円（約61%OFF）", "service_name": "Dreame H12 Dual FlexReach（楽天スーパーSALE）", "title": "楽天スーパーSALEは12/4（金）20:00開始。買う前に知っておきたい3つの境界線", "expires_at": "2026-12-05 00:00", "badge_expires_at": null, "fallback_id": "Okenwater", "placement": "Q1=1 Q2=C main (until 2026-12-11 01:59) — sold out at publish check, switched off early (user decision 2026-12-05)", "code": "YL-010", "deadlines": [{"label": "セール", "at": "2026-12-11 01:59", "text": "セールは12/11（金）01:59まで。エントリー必須。"}]}, {"affiliate_available": true, "affiliate_program": "Amazonアソシエイト", "boundary": "座って読める時間がある人はKindle+、手も目も塞がっている時間が多い人はAudible／どちらのキャンペーンも対象者限定で、期間後は自動更新（Kindle+月980円、Audible月1,500円）", "fits": "本を読みたいのに、座って読む時間がなかなか取れない人", "id": "KindlePlus-Audible", "note_url": "https://note.com/promptcraftmas/n/nec9fb5aa0022", "representative_price": "Kindle+ 最初の3か月合計99円（12/7まで・対象者限定、通常月980円）／Audible 3か月月額99円＋500円分ギフト（12/23まで・対象者限定、通常月1,500円）", "service_name": "Kindle+（旧Kindle Unlimited）／Audible", "title": "年末の読書、紙やKindleで「読む派」？家事しながらAudibleで「聴く派」？", "expires_at": null, "badge_expires_at": "2026-12-07 23:59", "fallback_id": null, "placement": "Q1=3 Q2=B main, Q2=A next", "code": "YL-012", "deadlines": [{"label": "Kindle+締切", "at": "2026-12-07 23:59", "text": "Kindle+は12/7（月）23:59まで・対象者限定"}, {"label": "Audibleキャンペーン", "at": "2026-12-23 23:59", "text": "Audibleは12/23（水）まで・対象者限定"}]}, {"affiliate_available": false, "affiliate_program": null, "boundary": "たまに来る単発の重い処理には向く／24時間動かし続ける用途には向かない（ランタイムは一時的）。GPUを使い終わったら切断しないと有料枠のCU消費が続く", "fits": "手元PCの性能不足で検証が止まる人／GPU付きPCを買うほどではないが、たまに重い処理を試したい人", "id": "Colab-Antigravity", "note_url": "https://note.com/promptcraftmas/n/n5baf76834ea1", "representative_price": "無料枠を含むすべてのColabプランで利用可（有料枠はコンピュートユニット消費制）", "service_name": "Google Colab × Antigravity CLI（agy）", "title": "ローカルPCの性能はもう不要？Google Colab×Antigravity CLI（agy）で本当に余白が増える人の境界線", "expires_at": null, "badge_expires_at": null, "fallback_id": null, "placement": "Q1=2 Q2=C main", "code": "YL-011"}, {"affiliate_available": true, "affiliate_program": "楽天アフィリエイト（直接）", "boundary": "楽天市場側のポイントは対象外（2025年10月〜）／残るのはカード決済分で現実的な目安は最大3倍／寄付は12/31 23:59までに申込み完了、ワンストップ特例は翌年1/10必着・5自治体以内", "fits": "ふるさと納税の駆け込みを考えている人／去年までのポイント計算のまま寄付しようとしている人", "id": "YL-014", "note_url": "https://note.com/promptcraftmas/n/n7305803b1ae4", "representative_price": "自己負担2,000円（控除上限額以内の場合）", "service_name": "楽天ふるさと納税", "title": "楽天ふるさと納税は12月31日まで｜『ポイント10倍』終了後の新ルール3つの境界線（2026年版）", "expires_at": "2026-12-31 23:59", "badge_expires_at": null, "fallback_id": null, "placement": "Q1=4 Q2=C main(Q3 1-2)/next(Q3 3); from 2027-01-01 hide Q2=C (R4)", "code": "YL-014", "deadlines": [{"label": "寄付申込み", "at": "2026-12-31 23:59", "text": "寄付は12/31（木）23:59までに申込み完了。ワンストップ特例は翌年1/10（日）必着・5自治体以内。"}]}, {"affiliate_available": true, "affiliate_program": "A8.net", "boundary": "気軽に贈るならプチギフト2,500円〜、記念に残る1冊ならアバター絵本／えほんインクは注文確定から8営業日以内に発送のため、クリスマスに渡すなら12月中旬までの注文が目安。キッズ・ラボラトリーのギフトは贈りもの専用（自分の子向けは通常コース）", "fits": "孫や甥・姪へのクリスマスギフトが決まらず迷っている人", "id": "Christmas-Gift", "note_url": "https://note.com/promptcraftmas/n/nf43611948a64", "representative_price": "キッズ・ラボラトリー ギフトボックス 2,500円〜（お祝いプチギフト）／えほんインク アバター絵本 5,320円〜（ソフトカバー、送料480円）", "service_name": "キッズ・ラボラトリー ギフトボックス／えほんインク アバター絵本", "title": "クリスマスのギフト、まだ決まらない方へ。選ばなくていい「2択」と、12月中旬までの目安", "expires_at": "2026-12-25 23:59", "badge_expires_at": null, "fallback_id": "ChaChaCha", "placement": "Q1=4 Q2=C main(Q3 3)/next(Q3 1-2), Q1=3 Q2=C next (until 2026-12-25)", "code": "YL-013", "deadlines": [{"label": "クリスマス", "at": "2026-12-25 23:59", "text": "クリスマスに渡すなら12月中旬までの注文が目安（えほんインクは注文確定から8営業日以内に発送）。"}]}], "dreame_out_of_stock_switch": true};
+var state = { q1: null, q2: null, q3: null };
+var now = getNow();
+var app = document.getElementById("app");
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function renderHero(){
+  app.innerHTML =
+    "<h1>" + esc(DATA.hero.title) + "</h1>" +
+    "<p>" + esc(DATA.hero.sub) + "</p>" +
+    "<p>🔬 " + esc(DATA.hero.researcher) + "</p>" +
+    "<button class='primary' onclick='renderQ1()'>" + esc(DATA.hero.start_button) + "</button>" +
+    "<p class='note'>" + esc(DATA.hero.note) + "</p>";
+}
+function optButtons(opts, fn){
+  return opts.map(function(o){
+    return "<button onclick=\"" + fn + "('" + o.key + "')\">" + esc(o.text) + "</button>";
+  }).join("");
+}
+function renderQ1(){
+  app.innerHTML = "<h2>Q1. " + esc(DATA.questions.q1.text) + "</h2>" + optButtons(DATA.questions.q1.options, "pickQ1");
+}
+function pickQ1(k){ state.q1 = k; renderQ2(); }
+function renderQ2(){
+  var q2 = DATA.questions.q2[state.q1];
+  var opts = getQ2Options(DATA, state.q1, now);
+  app.innerHTML = "<h2>Q2. " + esc(q2.text) + "</h2>" + optButtons(opts, "pickQ2") +
+    "<p><button onclick='renderQ1()'>← Q1に戻る</button></p>";
+}
+function pickQ2(k){ state.q2 = k; renderQ3(); }
+function renderQ3(){
+  app.innerHTML = "<h2>Q3. " + esc(DATA.questions.q3.text) + "</h2>" + optButtons(DATA.questions.q3.options, "pickQ3") +
+    "<p><button onclick='renderQ2()'>← Q2に戻る</button></p>";
+}
+function pickQ3(k){ state.q3 = k; renderResult(); }
+function renderResult(){
+  var res = resolveBranch(DATA, state.q1, state.q2, state.q3, now);
+  if (res.hidden || res.error){
+    app.innerHTML = "<h2>この選択肢は現在ご案内していません🌿</h2><p>季節の企画は表示期間が決まっており、期間が過ぎると自動で切り替わります。別の選択肢で診断し直してみてくださいね。</p><p><button class='primary' onclick='renderHero()'>もう一度診断する</button></p>";
+    return;
+  }
+  var main = itemById(DATA, res.main);
+  var q1t = DATA.questions.q1.options.find(function(o){ return o.key === state.q1; }).text;
+  var q2t = getQ2Options(DATA, state.q1, now).find(function(o){ return o.key === state.q2; }).text;
+  var reason = "あなたは『" + q1t + "』で、『" + q2t + "』がつまずきだと答えました。" + DATA.questions.reason_q3[state.q3] + "だから、まずこれを見るのが最短です🌿";
+  var html = "<h2>診断結果が出ました🔬</h2><p>" + esc(reason) + "</p>";
+  html += "<h2>" + esc(main.title) + "</h2>";
+  var pb = getPriceBox(DATA, main, now);
+  if (pb){
+    html += "<div class='price'><strong>結局いくらか</strong><br>" + esc(pb.price) + "<br>";
+    pb.badges.forEach(function(b){ html += "<span class='badge'>" + esc(b.display) + "</span>"; });
+    html += "</div>";
+  } else {
+    html += "<p>特定の商品・サービスではない実験記録です。AIへの献立相談を題材にした実験記録です。</p>";
+  }
+  html += "<div class='cols'><div><strong>✅ 向いている人</strong><ul>" +
+    splitPoints(main.fits).map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("") +
+    "</ul></div><div><strong>⚠️ 選ぶ前の境界線</strong><ul>" +
+    splitPoints(main.boundary).map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("") +
+    "</ul></div></div>";
+  html += "<a class='cta' href='" + esc(main.note_url) + "'>👉 検証データと詳しい選び方をnoteで読む</a>";
+  if (res.next){
+    var nx = itemById(DATA, res.next);
+    html += "<h2>もう1つの選択肢</h2><p><a href='" + esc(nx.note_url) + "'>" + esc(nx.title) + "</a></p>";
+  }
+  html += "<p><button class='primary' onclick='renderHero()'>もう一度診断する</button></p>";
+  html += "<p class='note'>" + esc(DATA.hero.note) + "</p>";
+  app.innerHTML = html;
+}
+renderHero();
+</script>
+</body>
+</html>
